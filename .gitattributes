@@ -1,0 +1,4 @@
+# Keep the same source bytes when cloning with different core.autocrlf settings.
+* text=auto eol=lf
+# The pinned Python dependency list was generated with CRLF.
+/requirements.txt -text -eol whitespace=cr-at-eol
