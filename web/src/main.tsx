@@ -9,6 +9,7 @@ import Flow from './Flow'
 import Chart from './Chart'
 import Summary from './Summary'
 import './style.css'
+import DayAhead from './ahead/DayAhead'
 
 function App(){
   const [draft,setDraft]=useState<Scenario>()
@@ -65,6 +66,7 @@ function App(){
     <header><div className="wrap header">
       <div className="brand"><span><Zap/></span>EnergySim</div>
       <span className="product">光储充微电网仿真与智能调度平台</span>
+      <a className="da-link" href="/?view=day-ahead">日前协作</a>
       <span className="local"><i/>本地仿真</span>
       <button className="outline" disabled={!run} onClick={()=>setDialog('export')}><Download/>导出结果<ChevronDown/></button>
     </div></header>
@@ -146,4 +148,5 @@ function App(){
   </>
 }
 
-createRoot(document.getElementById('root')!).render(<App/>)
+const ahead=new URLSearchParams(location.search).get('view')==='day-ahead'
+createRoot(document.getElementById('root')!).render(ahead?<DayAhead/>:<App/>)

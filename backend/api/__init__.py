@@ -10,6 +10,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend import __version__
 from backend.compare import SCOPE, Comparison, compare
+from backend.day_ahead.api import router as day_ahead
 from backend.simulation import Scenario, read_scenario
 
 
@@ -21,6 +22,7 @@ class InputError(BaseModel):
 app = FastAPI(title="EnergySim", version=__version__, docs_url=None, redoc_url=None,
               responses={422: {"model": InputError, "description": "场景输入错误，detail 为定位说明"}})
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+app.include_router(day_ahead)
 
 
 @app.exception_handler(RequestValidationError)
