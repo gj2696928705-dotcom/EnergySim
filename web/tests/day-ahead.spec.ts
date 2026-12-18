@@ -1,0 +1,204 @@
+import { expect, test, type Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+
+const path='/?view=day-ahead'
+const confirm=(p:Page)=>p.getByRole('button',{name:'确认建议'})
+const result=(p:Page)=>p.locator('.da-kpis strong').last()
+
+async function solve(page:Page){
+  const done=page.waitForResponse(r=>r.url().endsWith('/day-ahead/run'))
+  await page.getByRole('button',{name:'重新协作计算'}).click()
+  const response=await done
+  expect(response.ok()).toBe(true)
+  await expect(page.locator('.da-decision')).toContainText('本次计算')
+  return response.json()
+}
+
+test.beforeEach(async({page})=>{
+  page.on('pageerror',error=>{throw error})
+  await page.goto(path)
+  await expect(result(page)).toHaveText('4 kW')
+})
+
+test('同一储能曲线四景回放、原提案与真实下载',async({page})=>{
+  await expect(page.locator('.da-risk tr')).toHaveCount(5)
+  await expect(page.locator('.da-risk p')).toContainText('缺 3.85 kWh')
+  await expect(page.locator('.da-risk p')).toContainText('缺 7.9 kWh')
+  await expect(page.locator('.da-trace li')).toHaveCount(8)
+  await page.getByLabel('回放情景').selectOption('低光伏且增单')
+  await expect(page.locator('.da-stats')).toContainText('电费 174.28 元')
+  await expect(page.locator('.da-stats')).toContainText('交付 45 kWh')
+  await expect(page.locator('.da-readout')).toContainText('净削减 4 kW')
+  await page.getByText('逐时明细').click()
+  await expect(page.locator('dialog tbody tr')).toHaveCount(96)
+  await page.locator('dialog tbody tr').nth(80).click()
+  await expect(page.locator('.da-readout')).toContainText('20:00')
+  await page.getByRole('button',{name:'正常原案 8 kW'}).click()
+  await expect(page.locator('.da-stats')).toContainText('164.56 元')
+  const dl=page.waitForEvent('download')
+  await page.getByText('导出复核 JSON').click()
+  const report=JSON.parse(await readFile(await (await dl).path(),'utf8'))
+  expect(report.recommended_kw).toBe(4)
+  expect(report.rounds[1].plans['仅增单'].energy_kwh).toHaveLength(97)
+  expect(report.rounds[1].plans['仅增单'].charge_kw).toEqual(report.rounds[1].plans['正常'].charge_kw)
+  await page.getByRole('link',{name:'策略对比'}).click()
+  await expect(page.locator('.bill strong')).toHaveText('132.56')
+  await page.getByRole('link',{name:'日前协作'}).click()
+  await expect(result(page)).toHaveText('4 kW')
+})
+
+test('改参、强制 5 和 8 驳回、4 通过、缺景禁确认',async({page})=>{
+  for(const [low,cap,amount] of [[16,5.265,5],[14,3.24,3],[15,4.05,4]]){
+    await page.getByLabel('低光伏').fill(String(low))
+    await expect(confirm(page)).toHaveCount(0)
+    await solve(page)
+    await expect(result(page)).toHaveText(amount+' kW')
+    await expect(page.locator('.da-kpis')).toContainText(cap+' kW')
+  }
+  await page.getByText('必须足额').click()
+  for(const amount of [8,5,4]){
+    await page.getByLabel('邀约功率').fill(String(amount))
+    await solve(page)
+    await expect(result(page)).toHaveText(amount===4?'4 kW':'不参与')
+    await expect(confirm(page)).toHaveCount(amount===4?1:0)
+  }
+  await page.getByLabel('只看正常样本').check()
+  await solve(page)
+  await expect(page.locator('.da-decision')).toContainText('情景不全')
+  await expect(confirm(page)).toHaveCount(0)
+  await page.getByRole('button',{name:'拒绝'}).click()
+  await expect(page.locator('.da-actions')).toContainText('已记录拒绝')
+})
+
+test('恢复原值和同输入重算均废止旧确认，保留历史',async({page})=>{
+  const request=page.waitForRequest('**/day-ahead/run')
+  const old=await solve(page)
+  const {session}=(await request).postDataJSON()
+  const invalid=async()=>{
+    const response=await page.request.post('/api/day-ahead/decide',{data:{
+      session,plan_id:old.plan_id,digest:old.digest,revision:old.revision,action:'确认'
+    }})
+    expect(response.status()).toBe(409)
+  }
+  await page.getByLabel('临单功率').fill('4')
+  const revised=page.waitForResponse('**/day-ahead/revise')
+  await page.getByLabel('临单功率').fill('5')
+  await revised
+  await expect(confirm(page)).toHaveCount(0)
+  await invalid()
+  const latest=await solve(page)
+  expect(latest.digest).toBe(old.digest)
+  const same=await solve(page)
+  expect(same.plan_id).not.toBe(latest.plan_id)
+  await invalid()
+  await page.getByLabel('方案历史').selectOption('1')
+  await expect(confirm(page)).toHaveCount(0)
+  await page.getByLabel('方案历史').selectOption('0')
+  await page.getByRole('button',{name:'退回'}).click()
+  await expect(page.locator('.da-actions')).toContainText('已记录退回')
+})
+
+test('页面先废止再校验，422 保留历史，纠正后仅新计划可确认',async({page})=>{
+  const request=page.waitForRequest('**/day-ahead/run')
+  const old=await solve(page)
+  const {session}=(await request).postDataJSON()
+  const revised=page.waitForResponse('**/day-ahead/revise')
+  await page.getByLabel('临单端口').fill('P01')
+  await expect(confirm(page)).toHaveCount(0)
+  const rejected=page.waitForResponse('**/day-ahead/run')
+  await page.getByRole('button',{name:'重新协作计算'}).click()
+  const bad=await rejected
+  expect(bad.status()).toBe(422)
+  expect(bad.request().postDataJSON().revision).toBe((await (await revised).json()).revision)
+  await expect(page.getByRole('alert')).toContainText('端口 P01 占用冲突')
+  await expect(page.locator('.da-trace')).toContainText(old.plan_id.slice(0,8))
+  await expect(confirm(page)).toHaveCount(0)
+  const stale=await page.request.post('/api/day-ahead/decide',{data:{
+    session,revision:old.revision,digest:old.digest,plan_id:old.plan_id,action:'确认'
+  }})
+  expect(stale.status()).toBe(409)
+  await page.getByLabel('临单端口').fill('P03')
+  const fresh=await solve(page)
+  expect(fresh.plan_id).not.toBe(old.plan_id)
+  await page.getByLabel('方案历史').selectOption('1')
+  await expect(page.locator('.da-trace')).toContainText(old.plan_id.slice(0,8))
+  await expect(confirm(page)).toHaveCount(0)
+  await page.getByLabel('方案历史').selectOption('0')
+  await confirm(page).click()
+  await expect(page.locator('.da-actions')).toContainText('已记录确认')
+})
+
+test('同一会话绕过页面直调无效输入时，页面的旧确认仍被服务端拦截',async({page})=>{
+  const request=page.waitForRequest('**/day-ahead/run')
+  const old=await solve(page)
+  const {session,inputs}=(await request).postDataJSON()
+  inputs.extra.id=inputs.site.orders[0].id
+  const bad=await page.request.post('/api/day-ahead/run',{data:{session,revision:old.revision,inputs}})
+  expect(bad.status()).toBe(422)
+  const result=page.waitForResponse('**/day-ahead/decide')
+  await confirm(page).click()
+  expect((await result).status()).toBe(409)
+  await expect(confirm(page)).toHaveCount(0)
+  await expect(page.locator('.da-actions')).not.toContainText('已记录确认')
+  expect((await solve(page)).plan_id).not.toBe(old.plan_id)
+  await expect(confirm(page)).toBeEnabled()
+})
+
+test('深浅切换无重算，保留确认和偏好，错误与降级可读',async({page},info)=>{
+  const toggle=page.getByLabel('切换主题')
+  let calls=0
+  page.on('request',r=>{if(r.url().includes('/api/'))calls++})
+  await page.screenshot({path:info.outputPath('light.png'),fullPage:true})
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed','true')
+  await expect(page.locator('.da-replay canvas')).toBeVisible()
+  await page.screenshot({path:info.outputPath('dark.png'),fullPage:true})
+  expect(calls).toBe(0)
+  await confirm(page).click()
+  await expect(page.locator('.da-actions')).toContainText('已记录确认')
+  await toggle.click()
+  await toggle.click()
+  await expect(page.locator('.da-actions')).toContainText('已记录确认')
+  expect(calls).toBe(1)
+  await page.reload()
+  await expect(toggle).toHaveAttribute('aria-pressed','true')
+  await page.getByLabel('临单端口').fill('P01')
+  await page.getByRole('button',{name:'重新协作计算'}).click()
+  await expect(page.getByRole('alert')).toContainText('端口 P01 占用冲突')
+  await expect(confirm(page)).toHaveCount(0)
+  await toggle.click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByLabel('临单端口').fill('P03')
+  // Keep browser tests offline even if the reused server has paid model access.
+  // Real HTTP and circuit breaking are tested separately with the loopback provider.
+  await page.route('**/day-ahead/run',async route=>{
+    const body=route.request().postDataJSON()
+    expect(body.inputs.model_requested).toBe(true)
+    body.inputs.model_requested=false
+    const response=await route.fetch({postData:body})
+    const report=await response.json()
+    for(const p of report.proposals){
+      p.opinion.source='降级为规则'
+      p.opinion.fallback='模拟超时'
+    }
+    await route.fulfill({response,json:report})
+  })
+  await page.getByLabel('启用模型 API 评议').check()
+  await solve(page)
+  await expect(page.locator('.da-mode')).toContainText('已降级为规则')
+  await expect(result(page)).toHaveText('4 kW')
+})
+
+test('窄屏切换及预留叠加',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  await page.getByText('储能与上调预留').click()
+  for(const role of ['调峰','调频']){
+    await page.getByLabel(role+'预留').check()
+    await page.getByLabel(role+'功率').fill('1')
+  }
+  await solve(page)
+  await expect(result(page)).toHaveText('2 kW')
+  await expect(page.locator('.da-readout')).toContainText('净削减 2 kW')
+  await page.getByLabel('切换主题').click()
+  expect(await page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(390)
+})

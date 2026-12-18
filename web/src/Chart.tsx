@@ -10,15 +10,18 @@ import type { Plan, Scenario } from './model'
 use([LineChart, TooltipComponent, GridComponent, CanvasRenderer])
 
 const seriesNames=['可用光伏','电网购电','车辆充电','储能净放电','SOC']
-const colors=['#db951a','#3885dc','#0b9e83','#8356ce','#7b8e99']
+const lightColors=['#db951a','#3885dc','#0b9e83','#8356ce','#7b8e99']
+const darkColors=['#ffc55e','#69b6ff','#41d6b0','#ba9bff','#c2d0da']
 
-export default function Chart({s,p,t,seek,details}:{
-  s:Scenario; p:Plan; t:number; seek:(t:number)=>void; details:()=>void
+export default function Chart({s,p,t,seek,details,dark=false}:{
+  s:Scenario; p:Plan; t:number; seek:(t:number)=>void; details:()=>void; dark?:boolean
 }) {
   const chart=useRef<HTMLDivElement>(null)
+  const colors=dark?darkColors:lightColors
   useEffect(()=>{
     const el=chart.current!
     const view=init(el)
+    const label=dark?'#b3c9d6':'#6b7f8a', line=dark?'#395665':'#e5ebef'
     const history=[s.pv_kw,p.grid_kw,slots.map(i=>evAt(p,i)),slots.map(i=>p.discharge_kw[i]-p.charge_kw[i])]
     const data:(number|null)[][]=history.map(row=>[...row,row[95]])
     data.push(p.energy_kwh.map(x=>s.battery.capacity_kwh?100*x/s.battery.capacity_kwh:null))
@@ -28,12 +31,12 @@ export default function Chart({s,p,t,seek,details}:{
       tooltip:{trigger:'axis',confine:true,renderMode:'richText',
         valueFormatter:(x:number)=>x===null?'不适用':fmt(x)},
       xAxis:{type:'category',data:Array.from({length:97},(_,i)=>clock(i)),boundaryGap:false,
-        axisTick:{show:false},axisLine:{lineStyle:{color:'#dce6e9'}},
-        axisLabel:{interval:15,color:'#6b7f8a',fontSize:11}},
-      yAxis:[{type:'value',splitNumber:4,axisLabel:{color:'#6b7f8a',fontSize:11},
-        splitLine:{lineStyle:{color:'#e5ebef',type:'dashed'}}},
+        axisTick:{show:false},axisLine:{lineStyle:{color:line}},
+        axisLabel:{interval:15,color:label,fontSize:11}},
+      yAxis:[{type:'value',splitNumber:4,axisLabel:{color:label,fontSize:11},
+        splitLine:{lineStyle:{color:line,type:'dashed'}}},
         {type:'value',min:0,max:100,interval:25,splitLine:{show:false},
-          axisLabel:{formatter:'{value}%',color:'#6b7f8a',fontSize:11}}],
+          axisLabel:{formatter:'{value}%',color:label,fontSize:11}}],
       series:seriesNames.map((name,i)=>({
         name,type:'line',data:data[i],step:i===4?false:'end',yAxisIndex:i===4?1:0,
         showSymbol:false,lineStyle:{width:i===4?1.8:2.2,type:i===4?'dashed':'solid'},
@@ -43,7 +46,7 @@ export default function Chart({s,p,t,seek,details}:{
     const observer=new ResizeObserver(()=>view.resize())
     observer.observe(el)
     return ()=>{observer.disconnect();view.dispose()}
-  },[s,p])
+  },[s,p,dark,colors])
   return <section className="panel chart">
     <div className="chart-head"><h2><Activity/>全天功率与 SOC</h2>
       <div className="legend">{seriesNames.map((n,i)=><span key={n}>

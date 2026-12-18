@@ -1,0 +1,91 @@
+"""Verify the exported risk arithmetic independently of agent claims."""
+import json
+import subprocess
+import sys
+
+import pytest
+
+from backend.day_ahead import policies
+from backend.day_ahead.audit import audit_report
+from backend.day_ahead.manager import coordinate
+from backend.day_ahead.models import CASES, Inputs, Report, example
+from backend.validation import Violation
+
+
+def cli(tmp_path, raw):
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    return subprocess.run([sys.executable, "-X", "utf8", "-m", "backend.day_ahead.audit", str(path)],
+                          capture_output=True, encoding="utf-8", timeout=15)
+
+
+@pytest.mark.parametrize("index,path,value", [
+    (0, "cases.低光伏且增单.gap_kwh", 0),
+    (1, "common.limit_kw", 0),
+    (0, "cases", {}),
+])
+def test_cli_identifies_round_and_risk_field(tmp_path, index, path, value):
+    raw = coordinate(example(), 1).model_dump(mode="json")
+    node = raw["rounds"][index]["review"]
+    *keys, field = path.split(".")
+    for key in keys:
+        node = node[key]
+    node[field] = value
+    result = cli(tmp_path, raw)
+    assert result.returncode == 1
+    assert f"第 {index+1} 轮 rounds[{index}].review.{path}" in result.stderr
+
+
+def test_cli_reports_scope_and_distinguishes_mandatory_rejection(tmp_path):
+    raw = coordinate(example(), 1).model_dump(mode="json")
+    valid = cli(tmp_path, raw)
+    assert valid.returncode == 0 and "模型意见" in valid.stdout
+    data = raw["inputs"]
+    data["invitation"]["can_reduce"] = False
+    rejected = coordinate(Inputs.model_validate(data), 1).model_dump(mode="json")
+    result = cli(tmp_path, rejected)
+    assert result.returncode == 1 and "没有可确认的共用方案" in result.stderr
+    rejected["rounds"][0]["review"]["common"]["required_kwh"] = 0
+    assert "rounds[0].review.common.required_kwh" in cli(tmp_path, rejected).stderr
+
+
+@pytest.mark.parametrize("low,limit", [(14, 3.24), (16, 5.265)])
+def test_from_original_orders_and_slot_surpluses(monkeypatch, low, limit):
+    data = example().model_dump(mode="json")
+    data["low_pv_kw"][44:56] = [low] * 12
+    report = coordinate(Inputs.model_validate(data), 1)
+    monkeypatch.setattr(policies, "exposure", lambda *args: pytest.fail("agent called by auditor"))
+    assert report.rounds[0].review.common.limit_kw == pytest.approx(limit)
+    assert audit_report(report).passed
+    raw = report.model_dump(mode="json")
+    # Matching false claims in every round and in the common result must still fail.
+    for row in raw["rounds"]:
+        row["review"]["cases"][CASES[-1]]["limit_kw"] = 4.05
+        row["review"]["common"]["limit_kw"] = 4.05
+    with pytest.raises(Violation, match="低光伏且增单.limit_kw"):
+        audit_report(Report.model_validate(raw))
+
+
+@pytest.mark.parametrize("field", [
+    "required_kwh", "available_kwh", "surplus_kwh", "power_limit_kw", "feasible"])
+def test_mismatched_shared_evidence_after_simultaneous_reservations(field):
+    data = example().model_dump(mode="json")
+    data["invitation"]["reservations"] = [
+        dict(start=72, end=80, service=kind, kw=1, kwh=2) for kind in ("调峰", "调频")]
+    report = coordinate(Inputs.model_validate(data), 1)
+    assert report.recommended_kw == 2 and audit_report(report).passed
+    raw = report.model_dump(mode="json")
+    raw["rounds"][1]["review"]["common"][field] = False if field == "feasible" else 99
+    with pytest.raises(Violation, match="common." + field):
+        audit_report(Report.model_validate(raw))
+
+
+@pytest.mark.parametrize("field", ["vehicles_kw", "net_kw"])
+def test_inconsistent_forecast_curves(field):
+    raw = coordinate(example(), 1).model_dump(mode="json")
+    sample = raw["forecast"]["samples"]["正常"]
+    sample["net_kw"][32] -= 1
+    if field == "vehicles_kw":
+        sample["vehicles_kw"]["EV-01"][32] -= 1
+    with pytest.raises(Violation, match="forecast.samples.正常." + field):
+        audit_report(Report.model_validate(raw))
