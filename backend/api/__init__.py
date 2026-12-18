@@ -6,11 +6,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend import __version__
 from backend.compare import SCOPE, Comparison, compare
-from backend.day_ahead.api import router as day_ahead
+from backend.day_ahead import api as day_ahead
 from backend.simulation import Scenario, read_scenario
 
 
@@ -22,11 +23,13 @@ class InputError(BaseModel):
 app = FastAPI(title="EnergySim", version=__version__, docs_url=None, redoc_url=None,
               responses={422: {"model": InputError, "description": "场景输入错误，detail 为定位说明"}})
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
-app.include_router(day_ahead)
+app.include_router(day_ahead.router)
 
 
 @app.exception_handler(RequestValidationError)
 async def input_error(request: Request, exc: RequestValidationError):
+    if request.scope.get("endpoint") is day_ahead.run:
+        await run_in_threadpool(day_ahead.invalidate_failed_run, exc.body)
     details = []
     for error in exc.errors()[:5]:
         field = "".join(f"[{k}]" if isinstance(k, int) else f".{k}"

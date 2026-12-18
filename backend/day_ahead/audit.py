@@ -2,10 +2,11 @@
 import argparse
 from pathlib import Path
 
-from backend.simulation import DT, EPS, SLOTS, Plan, clock
+from backend.simulation import EPS, SLOTS, Plan, clock
 from backend.validation import Violation, verify, within
 
 from .models import CASES, Audit, Inputs, Report
+from .risk_audit import check_risk
 
 
 def check_plans(inputs: Inputs, plans: dict[str, Plan], kw: float, *, common: bool) -> Audit:
@@ -53,6 +54,9 @@ def audit_report(report: Report) -> Audit:
         for p in report.proposals
     ):
         raise Violation("输入摘要或提案版本不一致")
+    if report.grid.invitation != report.inputs.invitation:
+        raise Violation("grid.invitation 邀约与输入不一致")
+    check_risk(report)
     if len(report.rounds) != 2 or report.recommended_kw is None:
         raise Violation("没有可确认的共用方案")
     first, final = report.rounds
@@ -66,31 +70,19 @@ def audit_report(report: Report) -> Audit:
         if (proposal.sequence != i or any(parent < 1 or parent >= i for parent in proposal.parents)
                 or (proposal.version == 2 and proposal.previous_veto != first.review.veto)):
             raise Violation(f"第 {i} 条提案的上游记录不一致")
-    if report.grid.invitation != report.inputs.invitation or set(report.forecast.samples) != set(CASES):
-        raise Violation("邀约或情景不一致")
-    reservations = report.inputs.invitation.reservations
-    for t, value in enumerate(report.grid.reserved_kw):
-        expected = sum(r.kw for r in reservations if t in r.slots)
-        within(t, "reserved_kw 上调预留", value, expected, expected, "kW")
-    if abs(sum(report.grid.reserved_kw) * DT - report.grid.reserved_kwh) > EPS:
-        raise Violation("上调预留电量不一致")
-    for name, sample in report.forecast.samples.items():
-        if sample.scenario != report.inputs.scenario(name):
-            raise Violation(f"{name} 输入不一致")
     if (first.scope != "normal" or first.kw != report.inputs.invitation.request_kw
             or final.scope != "common" or report.recommended_kw != final.kw
-            or not final.review.complete or set(final.review.cases) != set(CASES)
-            or final.review.veto or not final.review.common.feasible
-            or not all(c.feasible for c in final.review.cases.values())):
+            or final.review.veto):
         raise Violation("建议、轮次或风控结论不一致")
     for r in report.rounds:
-        if r.error and not r.plans and r.scope == "normal" and not r.audit.passed:
+        if (r.error and not r.plans and r.scope == "normal" and not r.audit.passed
+                and not r.review.cases[CASES[0]].feasible):
             continue
         checked = check_plans(report.inputs, r.plans, r.kw, common=r.scope == "common")
         if not checked.passed:
-            raise Violation(checked.detail)
+            raise Violation(f"第 {r.version} 轮 {checked.detail}")
         if r.error or checked != r.audit:
-            raise Violation("复核状态或指标不一致")
+            raise Violation(f"第 {r.version} 轮 audit 复核状态或指标不一致")
     return checked
 
 
@@ -104,5 +96,6 @@ if __name__ == "__main__":
     except ValueError as exc:
         parser.exit(1, f"未通过：{exc}\n")
     print(f"{run.plan_id} · {run.recommended_kw:g} kW · {result.detail}")
+    print("复核范围为输入一致性、风控数值和计划物理约束。未核验说明文字、模型意见或人工决定。")
     for case, m in result.metrics.items():
         print(f"{case} 购电 {m.purchased_kwh:g} kWh，峰值 {m.peak_kw:g} kW，电费 {m.cost:.2f} 元")

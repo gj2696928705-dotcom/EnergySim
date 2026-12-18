@@ -7,7 +7,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from backend.simulation import Frozen
 
@@ -72,21 +72,42 @@ def create() -> Revision:
     return key
 
 
+def advance(key: Revision) -> Session:
+    with lock:
+        current(key)
+        state = Session(revision=key.revision + 1)
+        sessions[key.session] = state
+        return state
+
+
+def invalidate_failed_run(body: object) -> None:
+    """FastAPI rejects invalid inputs before run(). Keep the revision usable for correction."""
+    if not isinstance(body, dict) or "inputs" not in body:
+        return
+    try:
+        key = Revision(session=body.get("session"), revision=body.get("revision"))
+    except ValidationError:
+        return
+    with lock:
+        state = sessions.get(key.session)
+        if state and state.revision == key.revision:
+            # Replacing the state also revokes a computation still running at this revision.
+            sessions[key.session] = Session(revision=key.revision, decision=state.decision)
+
+
 @router.post("/revise")
 def revise(key: Revision) -> Revision:
-    with lock:
-        state = current(key)
-        state.revision += 1
-        state.latest = state.decision = None
-        return Revision(session=key.session, revision=state.revision)
+    return Revision(session=key.session, revision=advance(key).revision)
 
 
 @router.post("/run")
 def run(request: RunRequest) -> Report:
-    key = revise(request)  # even a same-input rerun supersedes the last report
-    report = coordinate(request.inputs, key.revision)
+    state = advance(request)
+    report = coordinate(request.inputs, state.revision)
     with lock:
-        current(key).latest = report  # never publish a stale computation
+        if sessions.get(request.session) is not state:
+            raise HTTPException(409, "计算期间输入已变更，方案已失效")
+        state.latest = report
     return report
 
 

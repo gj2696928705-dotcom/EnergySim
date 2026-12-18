@@ -98,6 +98,52 @@ test('恢复原值和同输入重算均废止旧确认，保留历史',async({pa
   await expect(page.locator('.da-actions')).toContainText('已记录退回')
 })
 
+test('页面先废止再校验，422 保留历史，纠正后仅新计划可确认',async({page})=>{
+  const request=page.waitForRequest('**/day-ahead/run')
+  const old=await solve(page)
+  const {session}=(await request).postDataJSON()
+  const revised=page.waitForResponse('**/day-ahead/revise')
+  await page.getByLabel('临单端口').fill('P01')
+  await expect(confirm(page)).toHaveCount(0)
+  const rejected=page.waitForResponse('**/day-ahead/run')
+  await page.getByRole('button',{name:'重新协作计算'}).click()
+  const bad=await rejected
+  expect(bad.status()).toBe(422)
+  expect(bad.request().postDataJSON().revision).toBe((await (await revised).json()).revision)
+  await expect(page.getByRole('alert')).toContainText('端口 P01 占用冲突')
+  await expect(page.locator('.da-trace')).toContainText(old.plan_id.slice(0,8))
+  await expect(confirm(page)).toHaveCount(0)
+  const stale=await page.request.post('/api/day-ahead/decide',{data:{
+    session,revision:old.revision,digest:old.digest,plan_id:old.plan_id,action:'确认'
+  }})
+  expect(stale.status()).toBe(409)
+  await page.getByLabel('临单端口').fill('P03')
+  const fresh=await solve(page)
+  expect(fresh.plan_id).not.toBe(old.plan_id)
+  await page.getByLabel('方案历史').selectOption('1')
+  await expect(page.locator('.da-trace')).toContainText(old.plan_id.slice(0,8))
+  await expect(confirm(page)).toHaveCount(0)
+  await page.getByLabel('方案历史').selectOption('0')
+  await confirm(page).click()
+  await expect(page.locator('.da-actions')).toContainText('已记录确认')
+})
+
+test('同一会话绕过页面直调无效输入时，页面的旧确认仍被服务端拦截',async({page})=>{
+  const request=page.waitForRequest('**/day-ahead/run')
+  const old=await solve(page)
+  const {session,inputs}=(await request).postDataJSON()
+  inputs.extra.id=inputs.site.orders[0].id
+  const bad=await page.request.post('/api/day-ahead/run',{data:{session,revision:old.revision,inputs}})
+  expect(bad.status()).toBe(422)
+  const result=page.waitForResponse('**/day-ahead/decide')
+  await confirm(page).click()
+  expect((await result).status()).toBe(409)
+  await expect(confirm(page)).toHaveCount(0)
+  await expect(page.locator('.da-actions')).not.toContainText('已记录确认')
+  expect((await solve(page)).plan_id).not.toBe(old.plan_id)
+  await expect(confirm(page)).toBeEnabled()
+})
+
 test('深浅切换无重算，保留确认和偏好，错误与降级可读',async({page},info)=>{
   const toggle=page.getByLabel('切换主题')
   let calls=0

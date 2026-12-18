@@ -25,7 +25,9 @@ npm.cmd --prefix web run build
 .\.venv\Scripts\python.exe -X utf8 -m backend.day_ahead.audit ".\day-ahead-example.json"
 ```
 
-命令参数请替换为实际文件名。没有可确认计划、情景缺失或复核失败时返回非零。可在副本的 `rounds[1].plans.正常.grid_kw[77]` 加 1，预期定位 19:15 的购电字段。复核从原始输入验算计划与指标，不提供文件签名或历史有效性证明。确认接口只信任服务端当前快照。
+命令参数请替换为实际文件名。没有可确认计划、情景缺失或复核失败时返回非零。可在副本的 `rounds[1].plans.正常.grid_kw[77]` 加 1，预期定位 19:15 的购电字段。把默认首轮组合景的 `gap_kwh` 改为 0，复核会定位到第 1 轮的字段并报告复算值 7.9。
+
+离线复核从文件内的场站、订单、邀约和预留重建固定充电与净负荷曲线，核对每轮预期情景、各景和共用计划的功率上限、可交付电量、需求、缺口、持续上限及可行性，再逐段验算可确认计划与费用。复核检查否决状态及版本关联，不验证说明文字、模型意见、人工决定、输入来源或历史有效性。文件摘要不提供数字签名。确认接口只信任服务端当前快照。
 
 ## 计算与约束
 
@@ -66,8 +68,10 @@ npm.cmd --prefix web run build
 | GET /example | 默认输入，`model_requested` 默认为 false |
 | POST /sessions | 创建会话，返回 session 和 revision |
 | POST /revise | 每次编辑立即提交 session 和 revision 使旧方案失效，返回新修订号 |
-| POST /run | 传 session、revision、inputs，重算会再次递增修订号，返回报告 |
+| POST /run | 传 session、revision、inputs，输入通过校验后重算递增修订号，返回报告 |
 | POST /decide | 传 session、revision、plan_id、digest、action，原子检查当前版本和唯一决定。确认时再复核，过期或违规返回 409 |
+
+即使没有先调用 `/revise`，携带 `inputs` 且会话和修订号匹配的 `/run` 收到 422 时，旧方案也已失效，同版在途计算不能回写。422 不递增修订号，调用方可用原修订号修正输入后重算。陈旧修订或无法归属的请求不影响当前计划。同一会话的失效和决定按服务端加锁顺序生效，先记录的决定保留，失效后再确认旧方案返回 409。
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m pytest -q
