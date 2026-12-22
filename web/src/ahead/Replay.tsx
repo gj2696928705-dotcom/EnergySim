@@ -2,26 +2,28 @@ import { useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import Chart from '../Chart'
 import { clock, evAt, fmt, money, slots } from '../model'
-import type { Report } from './types'
+import type { Report, Round } from './types'
 
-export default function Replay({report:r,dark}:{report:Report; dark:boolean}) {
-  const rounds=r.rounds.filter(row=>row.audit.passed)
-  const [index,choose]=useState(rounds.length-1)
+export default function Replay({report:r,dark,current,original,preview}:{
+  report:Report; dark:boolean; current:Round; original:boolean; preview:(normal:boolean)=>void
+}) {
   const [name,setName]=useState('正常')
   const event=r.inputs.invitation
   const [t,seek]=useState(event.start)
   const dialog=useRef<HTMLDialogElement>(null)
-  if(!rounds.length) return null
-  const row=rounds[index], p=row.plans[name], m=row.audit.metrics[name]
+  const row=original?r.rounds[0]:current, p=row.plans[name], m=row.audit.metrics[name]
   const s=r.forecast.samples[name].scenario
   function reduction(i:number) {
     return i>=event.start&&i<event.end?fmt(event.baseline_kw-p.grid_kw[i]-r.grid.reserved_kw[i],4):'—'
   }
   return <section className="da-replay panel">
     <div className="da-line">
-      <div className="da-switch">{rounds.map((x,i)=>
-        <button key={x.version} aria-pressed={index===i} onClick={()=>{choose(i);setName('正常')}}>
-          {x.scope==='normal'?'正常原案':'四景共用'} {x.kw} kW</button>)}</div>
+      <div className="da-switch">
+        {r.rounds[0].audit.passed&&<button aria-pressed={row.scope==='normal'}
+          onClick={()=>{preview(true);setName('正常')}}>正常原案 {r.rounds[0].kw} kW</button>}
+        {current.scope==='common'&&<button aria-pressed={!original}
+          onClick={()=>preview(false)}>四景共用 {current.kw} kW</button>}
+      </div>
       <select aria-label="回放情景" value={name} onChange={e=>setName(e.target.value)}>
         {Object.keys(row.plans).map(key=><option key={key}>{key}</option>)}
       </select>

@@ -89,3 +89,41 @@ def test_inconsistent_forecast_curves(field):
         sample["vehicles_kw"]["EV-01"][32] -= 1
     with pytest.raises(Violation, match="forecast.samples.正常." + field):
         audit_report(Report.model_validate(raw))
+
+
+@pytest.mark.parametrize("path,value", [
+    ("candidates.1.candidate_id", "unbound"),
+    ("candidates.0.candidate_digest", "unbound"),
+    ("candidates.1.margin_kwh", 3.1),
+    ("rounds.2.review.cases.仅增单.required_kwh", 8),
+    ("rounds.2.plans.正常.grid_kw.72", 6),
+    ("proposals.7.opinion.offer.reduce_steps", 2),
+    ("inputs.model_requested", True),
+    ("inputs.invitation.request_kw", 3),
+    ("proposals.7.parents", [1, 2]),
+])
+def test_audit_binds_each_proposal_and_curve(path, value):
+    raw = coordinate(example(), 1).model_dump(mode="json")
+    node = raw
+    *keys, field = path.split(".")
+    for key in keys:
+        node = node[int(key) if key.isdigit() else key]
+    node[int(field) if field.isdigit() else field] = value
+    with pytest.raises(Violation):
+        audit_report(Report.model_validate(raw))
+
+
+@pytest.mark.parametrize("low,step,grid,expected", [
+    (14, 1, 30, [3, 2]), (16, 1, 30, [5, 4]), (15, 1.5, 30, [3, 1.5]),
+    (15, 3, 30, [3]), (15, 5, 30, []), (10, 1, 30, []), (15, 1, 6, [4]),
+])
+def test_alternative_count_and_grid_floor(low, step, grid, expected):
+    data = example().model_dump(mode="json")
+    data["low_pv_kw"][44:56] = [low]*12
+    data["site"]["grid_limit_kw"][72:80] = [grid]*8
+    data["invitation"]["step_kw"] = step
+    report = coordinate(Inputs.model_validate(data), 1)
+    assert [c.kw for c in report.candidates] == expected
+    assert len(report.rounds) == 1 + len(expected)
+    if expected:
+        assert audit_report(report).passed

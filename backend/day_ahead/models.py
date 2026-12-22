@@ -89,7 +89,9 @@ class Inputs(Frozen):
         return Scenario.model_validate(data)
 
     def digest(self) -> str:
-        raw = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        # Run settings are recorded separately and never change the business input.
+        raw = json.dumps(self.model_dump(mode="json", exclude={"model_requested"}),
+                         sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -160,8 +162,17 @@ class Round(Frozen):
     audit: Audit
 
 
+Source = Literal["本地规则", "模型 API", "降级为规则"]
+
+
+class Offer(Frozen):
+    reduce_steps: int = Field(strict=True, ge=1, le=1_000_000_000)
+    reason: Literal["增加交付余量", "兼顾响应量", "保留更多电量"]
+
+
 class Opinion(Frozen):
-    source: Literal["本地规则", "模型 API", "降级为规则"]
+    source: Source
+    offer: Offer | None = None
     action: str
     evidence: str
     value: float
@@ -184,7 +195,63 @@ class Proposal(Frozen):
     opinion: Opinion
 
 
+class CandidateRef(Frozen):
+    candidate_id: str
+    candidate_digest: str
+
+
+class Candidate(CandidateRef):
+    version: int
+    kw: Amount
+    margin_kwh: float
+    reduce_steps: int
+    source: Source
+    reason: str
+    fallback: str
+
+
+def candidate(row: Round, dispatch: Proposal, model_requested: bool) -> Candidate:
+    """Bind the business inputs, execution, proposal and all curves to one reference."""
+    payload = [dispatch.model_dump(mode="json"), row.model_dump(mode="json"), model_requested]
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    opinion = dispatch.opinion
+    offer = opinion.offer
+    common = row.review.common
+    return Candidate(candidate_id=f"C{row.version}-{dispatch.plan_id}",
+                     candidate_digest=hashlib.sha256(raw.encode()).hexdigest(),
+                     version=row.version, kw=row.kw,
+                     margin_kwh=round(common.available_kwh - common.required_kwh, 10),
+                     reduce_steps=offer.reduce_steps if offer else 0,
+                     source=opinion.source if offer else "本地规则",
+                     reason=offer.reason if offer else "最大响应量",
+                     fallback=opinion.fallback if offer else "")
+
+
+class Selection(CandidateRef):
+    number: int = Field(strict=True, ge=1)
+
+
+class Decision(Frozen):
+    plan_id: str
+    digest: str
+    revision: int
+    selected: Selection | None
+    action: Literal["确认", "退回", "拒绝"]
+    recorded_at: str
+
+
+class DecisionSummary(Frozen):
+    initial_recommended_kw: Amount | None
+    selected_kw: Amount | None
+    decision_status: Literal["无可选方案", "待选择", "待确认", "确认", "退回", "拒绝"]
+    confirmed_kw: Amount | None
+
+
 class Report(Frozen):
+    summary: DecisionSummary
+    candidates: tuple[Candidate, ...]
+    selected: Selection | None = None
+    decision: Decision | None = None
     revision: int
     digest: str
     plan_id: str

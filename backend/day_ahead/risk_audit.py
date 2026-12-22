@@ -94,6 +94,11 @@ def check_risk(report: Report) -> None:
     target = event.request_kw
     for i, row in enumerate(report.rounds):
         path = f"第 {i+1} 轮 rounds[{i}]"
+        if i == 2:
+            offers = [p.opinion.offer for p in report.proposals if p.opinion.offer]
+            if len(offers) != 1 or not report.rounds[0].review.veto:
+                raise Violation("备选缺少驳回或调度参数")
+            target = round(target - offers[0].reduce_steps * event.step_kw, 12)
         _equal(f"{path}.kw", row.kw, target)
         review = row.review
         path += ".review"

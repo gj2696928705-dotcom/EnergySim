@@ -1,11 +1,59 @@
 .da-link{display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:var(--teal);font-weight:600;white-space:nowrap}
 .da-link:hover{text-decoration:underline}
 .da{max-width:1580px}
+.da .toolbar{margin:18px 0 16px}
+.da .content{gap:14px}
+.da-parameters{min-width:0}
+.da-parameters>button{display:none}
+.da-room{min-width:0}
+.da-room>.da-line{gap:10px;margin:0 0 9px}
+.da-room>.da-line button{margin-left:auto;height:28px}
+.da-roles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}
+.da-role{display:flex;flex-direction:column;align-items:stretch;text-align:left;
+  gap:4px;padding:14px;overflow-wrap:anywhere;--accent:#397cc2;border-radius:12px}
+.da-role:nth-child(2){--accent:#8a69c2}
+.da-role:nth-child(3){--accent:#008878}
+.da-role:nth-child(4){--accent:#c56d29}
+.da-role:nth-child(5){--accent:#347c93}
+.da-role:hover:not(:disabled){border-color:var(--accent);box-shadow:0 3px 9px #163e5310}
+.da-role>span:not(.da-person){font-size:12px;font-weight:400;color:var(--muted)}
+.da-person,.da-person i,.da-to,.da-path,.da-candidates span{display:flex;align-items:center;gap:6px}
+.da-person{margin-bottom:7px;font-size:16px;font-weight:650}
+.da-person i{width:30px;height:30px;border-radius:9px;justify-content:center;
+  background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}
+.da-person small,.da-to em{font-size:11px;font-weight:450;margin-left:auto}
+.da-role b{font-weight:600;font-size:14px;line-height:1.4}
+.da-role .da-to{border-top:1px solid var(--rule);margin-top:auto;padding-top:8px}
+.da-role>span:nth-child(3){padding-bottom:7px}
+.da-to svg.lucide,.da-path svg.lucide{width:14px;height:14px}
+.da-to em{color:var(--teal);font-style:normal}
+.da-path{margin-top:12px;font-size:13px;flex-wrap:wrap;gap:7px 12px;overflow-wrap:anywhere}
+.da-path b{font-weight:550;color:var(--teal)}
+.da-path .veto{color:#ac491f}
+.da-path svg{color:var(--muted)}
+.da-trace{width:min(580px,92vw);max-height:85vh}
+.da-trace .modal-head{padding-bottom:12px}
+.da-evidence{background:var(--mint);padding:10px 14px;border-radius:8px;margin-top:12px;font-size:13px}
+.da-evidence p+p{margin-top:4px}
+.da-trace p,.da-trace small{overflow-wrap:anywhere}
+.da-selection{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:20px;align-items:center;margin:12px 0}
+.da-candidates{display:flex;gap:10px;align-self:stretch}
+.da-candidates button{flex:1;min-width:0;display:flex;align-items:flex-start;flex-direction:column;gap:3px;padding:10px 13px;
+  border-radius:10px;border:1px solid #ffffff47;background:#ffffff0b;text-align:left}
+.da-candidates button[aria-pressed=true],.da-candidates button:hover:not(:disabled){
+  border-color:#99f8d9;background:#67edc521;color:#b9ffe9}
+.da-candidates button:disabled{opacity:.85}
+.da-candidates span{font-size:13px}
+.da-candidates b{font-size:17px;font-weight:600}
+.da-decision .da-candidates small{font-size:11px}
+.da-proof{color:#c3dfdf;font-size:12px}
+.da-selection p{font-size:13px}
+
 .da .toolbar p,.da small,.da-notes p,.da-controls p,.da-trace>p{color:var(--muted);font-size:12px}
 .da .toolbar p{margin-top:4px}
 .da .tools select,.da-replay select{width:auto;height:36px}
 .da .tools>*{white-space:nowrap}
-.da-layout{display:grid;grid-template-columns:284px minmax(0,1fr);gap:18px;align-items:start}
+.da-layout{display:grid;grid-template-columns:clamp(240px,18vw,284px) minmax(0,1fr);gap:18px;align-items:start}
 .da-results{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:16px}
 .da-controls fieldset{margin:0;padding:0;min-width:0;border:0}
 .da-controls h2{padding:18px 18px 0}
@@ -32,12 +80,12 @@
 .da-decision.da-no{background:linear-gradient(108deg,#213b49,#3f505a)}
 .da-decision .da-line,.da-decision small,.da-decision p+p{font-size:13px;color:#c3dfdf}
 .da-decision p{margin:5px 0;overflow-wrap:anywhere}
-.da-kpis{display:grid;grid-template-columns:repeat(3,1fr);margin:18px 0 10px}
-.da-kpis div+div{padding-left:12%;border-left:1px solid #ffffff35}
-.da-kpis strong{display:block;font-size:clamp(23px,2.3vw,34px);letter-spacing:-.02em;font-weight:600}
+.da-kpis{display:grid;grid-template-columns:repeat(3,1fr);margin:6px 0}
+.da-kpis div+div{padding-left:10%;border-left:1px solid #ffffff35}
+.da-kpis strong{display:block;font-size:clamp(22px,1.9vw,32px);letter-spacing:-.02em;font-weight:600}
 .da-kpis div:last-child strong{color:#87efd5}
 .da-no .da-kpis div:last-child strong{color:#ffe3ae}
-.da-actions{flex-wrap:wrap;margin-top:16px;border-top:1px solid #ffffff28;padding-top:14px}
+.da-actions{flex-wrap:wrap;margin-top:10px;border-top:1px solid #ffffff28;padding-top:11px}
 .da-actions .outline{color:white;background:transparent;border-color:#ffffff4d}
 .da-actions .primary,.da-actions button:hover:not(:disabled){background:#a1f0d8;color:#11493f}
 .da-actions small{margin-left:auto;font-size:12px}
@@ -66,7 +114,7 @@
 .da-trace ol{list-style:none;padding:0;margin:12px 0}
 .da-trace li{display:grid;grid-template-columns:48px 1fr;align-items:baseline;gap:6px 10px;padding:11px 0;border-bottom:1px solid var(--rule)}
 .da-trace li div{grid-column:1/-1}
-.da-mode{background:var(--mint);color:var(--teal);padding:8px 12px;border-radius:7px;font-size:13px;margin-top:12px}
+.da-mode{background:var(--mint);color:var(--teal);padding:4px 9px;border-radius:6px;font-size:12px}
 .da-warning{background:#fff3df;color:#9b470d}
 .da-opinion{font-size:12px;color:var(--teal);margin:4px 0}
 .da-trace li b{font-size:13px;color:var(--teal);background:var(--mint);padding:4px;text-align:center;border-radius:6px}
@@ -90,13 +138,48 @@
   .da-replay .da-line{padding:12px}
   .da-switch button{font-size:12px}
 }
-@media(min-width:1220px){
-  .da-layout{grid-template-columns:clamp(240px,18.5vw,284px) minmax(0,1fr) clamp(284px,22vw,344px);gap:16px}
-  .da-layout .content{display:contents}
-  .da-trace{padding:18px}
+@media(max-width:1300px){
+  .da-role{padding:11px}
+  .da-roles{gap:6px}
+  .da-person{gap:5px}
+  .da-person i{height:24px;width:24px;border-radius:6px}
+  .da-person small{font-size:10px}
+  .da-selection{gap:12px}
+  .da-candidates button{padding:8px}
+  .da-candidates span{font-size:12px}
+  .da-candidates b{font-size:15px}
+  .da-kpis strong{font-size:22px}
+}
+@media(max-width:1180px){
+  .da-selection{grid-template-columns:1fr}
+  .da-candidates button{padding:10px 14px}
+  .da-role{padding:9px}
+  .da-person{flex-wrap:wrap}
+  .da-role .da-to{flex-wrap:wrap;gap:3px}
+}
+@media(max-width:1000px){
+  .da-layout{grid-template-columns:minmax(0,1fr)}
+  .da-parameters>button{display:flex;width:100%}
+  .da-parameters>button[aria-expanded=false]+aside{display:none}
+  .da-parameters aside{margin-top:8px}
+}
+@media(max-width:760px){
+  .da-roles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .da-role{padding:11px}
+  .da-role:last-child{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;align-items:center}
+  .da-role:last-child .da-person{grid-row:1/3}
+  .da-role:last-child .da-to{grid-column:1/-1}
+  .da-room>.da-line{gap:6px}
+  .da-room>.da-line button{font-size:12px;margin-left:0;padding:0}
+  .da-mode{order:3;font-size:11px}
+  .da-path{font-size:12px;gap:5px}
+  .da-decision .da-line{font-size:11px}
+  .da-candidates button{padding:8px}
+  .da-selection{margin:8px 0;gap:6px}
+  .da-candidates{gap:6px}
   .da-actions small{font-size:11px}
-  .da-risk td,.da-risk th{font-size:12px}
-  .da-kpis strong{font-size:28px}
+  .da-kpis strong{font-size:19px}
+  .da-candidates span{flex-wrap:wrap;gap:3px}
 }
 .ahead-shell{min-height:100vh}
 .ahead-shell[data-theme=dark]{
@@ -115,6 +198,9 @@
 [data-theme=dark] .primary:hover:not(:disabled){background:#a5f7dd;color:#0b342e}
 [data-theme=dark] .da-decision{background:linear-gradient(110deg,#143843,#104b48)}
 [data-theme=dark] .da-no{background:#273846}
+[data-theme=dark] .da-person i{color:color-mix(in srgb,var(--accent),white 43%)}
+[data-theme=dark] .da-path .veto{color:#ffc38b}
+[data-theme=dark] .da-actions .outline{background:transparent;border-color:#ffffff55}
 [data-theme=dark] :is(.bars,.da-bar div,input[type=range]){background:#34515f}
 [data-theme=dark] .bars .available{background:#306461}
 [data-theme=dark] .bars .on{background:#17aa90}

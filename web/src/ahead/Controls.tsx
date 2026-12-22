@@ -1,4 +1,4 @@
-import { ChevronDown, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown, SlidersHorizontal, Play } from 'lucide-react'
 import { clock, fmt, slots } from '../model'
 import type { Order } from '../model'
 import type { Event, Inputs, Reserve, Window } from './types'
@@ -43,6 +43,14 @@ export default function Controls({value:v,update,busy,run}:{
     <fieldset disabled={busy}>
       <h2><SlidersHorizontal/>邀约与假设</h2>
       <div className="da-group">
+        <label className="da-check"><input type="checkbox" checked={v.model_requested}
+          onChange={ev=>update({...v,model_requested:ev.target.checked})}/>启用模型 API 提案</label>
+        <p>{v.model_requested?'同意发送模拟汇总给服务端配置的模型。仅用模拟数据，失败回退规则。':
+          '离线规则 · 独立复核'}</p>
+        <button className="primary" disabled={busy} onClick={run}><Play/>{busy?'处理中…':'重新协作计算'}</button>
+      </div>
+
+      <div className="da-group">
         <Times name="响应" {...e} set={event}/>
         <Quantity name="邀约功率" value={e.request_kw} set={request_kw=>event({request_kw})}/>
         <Quantity name="固定基线" value={e.baseline_kw} set={baseline_kw=>event({baseline_kw})}/>
@@ -84,13 +92,6 @@ export default function Controls({value:v,update,busy,run}:{
           <p>仅支持窗内同时满调用。预留按功率乘时长计入放电，从本次削减中扣除。</p>
         </div>
       </details>
-      <div className="da-group">
-        <label className="da-check"><input type="checkbox" checked={v.model_requested}
-          onChange={ev=>update({...v,model_requested:ev.target.checked})}/>启用模型 API 评议</label>
-        <p>{v.model_requested?'同意发送模拟汇总数字给服务端配置的模型。请勿输入实站数据。接口不可用时回退本地规则。':
-          '离线模式，仅使用本地规则和独立复核。'}</p>
-        <button className="primary" disabled={busy} onClick={run}>{busy?'处理中…':'重新协作计算'}</button>
-      </div>
     </fieldset>
     <div className="da-notes">
       <h3>站点约束</h3>

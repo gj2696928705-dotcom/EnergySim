@@ -28,7 +28,7 @@ app.include_router(day_ahead.router)
 
 @app.exception_handler(RequestValidationError)
 async def input_error(request: Request, exc: RequestValidationError):
-    if request.scope.get("endpoint") is day_ahead.run:
+    if request.scope.get("endpoint") in (day_ahead.run, day_ahead.stream):
         await run_in_threadpool(day_ahead.invalidate_failed_run, exc.body)
     details = []
     for error in exc.errors()[:5]:

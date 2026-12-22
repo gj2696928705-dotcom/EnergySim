@@ -17,18 +17,29 @@ export type Round = {
   review:{cases:Record<string,Exposure>; common:Exposure; complete:boolean; veto:string}
   audit:{passed:boolean; detail:string; metrics:Record<string,Metrics>}
 }
+export type Offer = {reduce_steps:number; reason:string}
+export type CandidateRef = {candidate_id:string; candidate_digest:string}
+export type Candidate = CandidateRef & Offer & {
+  version:number; kw:number; margin_kwh:number; source:string; fallback:string
+}
+export type Selection = CandidateRef & {number:number}
+export type Decision = {
+  plan_id:string; revision:number; digest:string; selected:Selection|null; action:Action; recorded_at:string
+}
 export type Proposal = {
   sequence:number; version:number; parents:number[]; basis:string; role:string; result:string
   previous_veto:string; output_ref:string
-  opinion:{source:string; action:string; evidence:string; value:number; priority:string; fallback:string}
+  opinion:{offer:Offer|null; source:string; action:string; evidence:string; value:number; priority:string; fallback:string}
 }
 export type Report = {
+  summary:{initial_recommended_kw:number|null; selected_kw:number|null; confirmed_kw:number|null
+           decision_status:Action|'待选择'|'待确认'|'无可选方案'}
   revision:number; digest:string; plan_id:string; inputs:Inputs
   grid:{reserved_kw:number[]; reserved_kwh:number; settlement:string}
   forecast:{issued_at:string; target_day:string; source:string; initial_kwh:number
             samples:Record<string,{scenario:Scenario}>}
+  selected:Selection|null; decision:Decision|null; candidates:Candidate[]
   rounds:Round[]; proposals:Proposal[]; recommended_kw:number|null; reason:string; residual_risk:string
 }
 export type Key = {session:string; revision:number}
 export type Action = '确认'|'退回'|'拒绝'
-export type Entry = {report:Report; decision?:{action:Action; recorded_at:string}}
