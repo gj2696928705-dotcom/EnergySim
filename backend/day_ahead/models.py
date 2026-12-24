@@ -175,7 +175,7 @@ class Opinion(Frozen):
     offer: Offer | None = None
     action: str
     evidence: str
-    value: float
+    value: float = Field(strict=True)
     priority: Literal["重点", "常规"]
     fallback: str = ""
 

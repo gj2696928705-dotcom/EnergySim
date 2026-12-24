@@ -1,11 +1,15 @@
 """Independent replay from original inputs. No policy imports or solver calls."""
 import argparse
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from backend.simulation import EPS, SLOTS, Plan, clock
 from backend.validation import Violation, verify, within
 
-from .models import CASES, Audit, Inputs, Report, candidate
+from .evidence import (
+    dispatch_options, final_options, forecast_options, grid_options, replan_options, risk_options,
+)
+from .models import CASES, Audit, Forecast, Inputs, Report, candidate
 from .risk_audit import check_risk
 
 
@@ -48,37 +52,69 @@ def check_plans(inputs: Inputs, plans: dict[str, Plan], kw: float, *, common: bo
     return Audit(passed=True, detail=f"{len(metrics)} 景逐段复核通过", metrics=metrics)
 
 
+def check_forecast_date(forecast: Forecast) -> None:
+    try:
+        issued = datetime.fromisoformat(forecast.issued_at)
+        if issued.tzinfo is None:
+            raise ValueError("缺少时区")
+        beijing = timezone(timedelta(hours=8))
+        expected = (issued.astimezone(beijing).date() + timedelta(days=1)).isoformat()
+    except (ValueError, OverflowError) as exc:
+        raise Violation("forecast.issued_at 须为可推算次日的带时区 ISO 时间") from exc
+    if forecast.target_day != expected:
+        raise Violation(f"forecast.target_day 实际 {forecast.target_day!r}，北京时间次日应为 {expected}")
+
+
 def check_trace(report: Report) -> None:
+    first, maximum, *alternatives = report.rounds
+    request_kw = report.inputs.invitation.request_kw
     graph = [
-        ("预测", 1, (), "forecast"), ("电网", 1, (), "grid"),
-        ("调度", 1, (1, 2), "rounds[0].plans"), ("风控", 1, (3, 1, 2), "rounds[0].review"),
-        ("总管", 1, (3, 4), "rounds[1].kw"),
-        ("调度", 2, (5, 1, 2), "rounds[1].plans"), ("风控", 2, (6, 1, 2), "rounds[1].review"),
+        ("预测", 1, (), "forecast", forecast_options(report.inputs, report.forecast)),
+        ("电网", 1, (), "grid", grid_options(report.grid)),
+        ("调度", 1, (1, 2), "rounds[0].plans", dispatch_options(first.kw, len(first.plans))),
+        ("风控", 1, (3, 1, 2), "rounds[0].review", risk_options(first.review)),
+        ("总管", 1, (3, 4), "rounds[1].kw", replan_options(request_kw, maximum.kw)),
+        ("调度", 2, (5, 1, 2), "rounds[1].plans", dispatch_options(maximum.kw, len(maximum.plans))),
+        ("风控", 2, (6, 1, 2), "rounds[1].review", risk_options(maximum.review)),
     ]
-    if len(report.rounds) == 3:
-        graph.extend([("调度", 3, (1, 2, 4, 5, 6, 7), "rounds[2].plans"),
-                      ("风控", 3, (8, 1, 2), "rounds[2].review")])
-    graph.append(("总管", len(report.rounds), tuple(range(6, len(graph)+1)), "candidates"))
+    if alternatives:
+        graph.extend([("调度", 3, (1, 2, 4, 5, 6, 7), "rounds[2].plans", None),
+                      ("风控", 3, (8, 1, 2), "rounds[2].review", risk_options(alternatives[0].review))])
+    graph.append(("总管", len(report.rounds), tuple(range(6, len(graph)+1)), "candidates",
+                  final_options(request_kw, maximum.kw, len(report.rounds[-1].audit.metrics))))
     if len(graph) != len(report.proposals):
         raise Violation("缺少角色提案或轮次不一致")
     fallback = ""
     for i, (p, node) in enumerate(zip(report.proposals, graph), 1):
-        if (p.sequence != i or (p.role, p.version, p.parents, p.output_ref) != node
+        role, version, parents, ref, options = node
+        if (p.sequence != i or (p.role, p.version, p.parents, p.output_ref) != (role, version, parents, ref)
                 or p.previous_veto != (report.rounds[0].review.veto if i >= 5 else "")):
             raise Violation(f"第 {i} 条提案的上游记录不一致")
         op = p.opinion
+        path = f"proposals[{i-1}].opinion"
+        context = f"（{role} 第 {version} 轮）"
         fallback = fallback or op.fallback
         expected = "本地规则"
         if report.inputs.model_requested:
             expected = "降级为规则" if fallback else "模型 API"
         if op.source != expected or op.fallback != fallback or (fallback and expected == "本地规则"):
             raise Violation(f"第 {i} 条提案的模型开关或降级状态不一致")
-        if bool(op.offer) != (p.role == "调度" and p.version == 3):
-            raise Violation("备选参数位置不一致")
-        if op.offer and (op.action != op.offer.reason or op.value != op.offer.reduce_steps
-                         or op.evidence != "从最大档减量步数"
-                         or (op.source != "模型 API" and (op.value != 1 or op.action != "增加交付余量"))):
-            raise Violation("备选提案与参数不一致")
+        if options is None:
+            offer = op.offer
+            if (offer is None or op.action != offer.reason
+                    or (op.source != "模型 API" and (offer.reduce_steps != 1 or offer.reason != "增加交付余量"))):
+                raise Violation(f"{path}{context} 备选提案与参数不一致")
+            evidence, value = "从最大档减量步数", offer.reduce_steps
+        else:
+            if op.offer is not None:
+                raise Violation(f"{path}{context} 备选参数位置不一致")
+            if op.action not in options or (op.source != "模型 API" and op.action != next(iter(options))):
+                raise Violation(f"{path}.action{context} 与本轮允许行动不一致")
+            evidence, value = options[op.action]
+        if op.evidence != evidence:
+            raise Violation(f"{path}.evidence{context} 实际 {op.evidence!r}，应为 {evidence!r}")
+        if op.value != value:
+            raise Violation(f"{path}.value{context} {evidence} 实际 {op.value:.10g}，应为 {value:.10g}")
 
 
 def audit_report(report: Report) -> Audit:
@@ -89,6 +125,7 @@ def audit_report(report: Report) -> Audit:
         raise Violation("输入摘要或提案版本不一致")
     if report.grid.invitation != report.inputs.invitation:
         raise Violation("grid.invitation 邀约与输入不一致")
+    check_forecast_date(report.forecast)
     check_risk(report)
     if len(report.rounds) not in (2, 3) or not report.candidates:
         raise Violation("没有可确认的共用方案")
@@ -147,6 +184,7 @@ if __name__ == "__main__":
     except ValueError as exc:
         parser.exit(1, f"未通过：{exc}\n")
     print(f"修订 {run.revision} · {run.plan_id} · {result.detail}")
+    print(f"预测签发 {run.forecast.issued_at} · 目标日 {run.forecast.target_day}（北京时间）")
     for item in run.candidates:
         mark = "已选" if run.selected and item.candidate_id == run.selected.candidate_id else "候选"
         print(f"{mark} {item.candidate_id} · {item.kw:g} kW · 余量 {item.margin_kwh:g} kWh · "
@@ -156,6 +194,7 @@ if __name__ == "__main__":
 
     print(f"初始建议 {power(run.summary.initial_recommended_kw)} · 所选 {power(run.summary.selected_kw)} · "
           f"决定 {run.summary.decision_status} · 最终确认 {power(run.summary.confirmed_kw)}")
-    print("已核对输入、风控、计划与选案关联。未核验说明文字、模型意见来源或人工决定真实性。")
+    print("已核对目标日、五角色证据数值、输入、风控、计划与选案关联。"
+          "未核验签发时间真实性、说明文字、模型意见来源或人工决定真实性。")
     for case, m in result.metrics.items():
         print(f"{case} 购电 {m.purchased_kwh:g} kWh，峰值 {m.peak_kw:g} kW，电费 {m.cost:.2f} 元")

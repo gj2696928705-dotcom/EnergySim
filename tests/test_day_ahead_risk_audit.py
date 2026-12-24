@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 import pytest
+from pydantic import ValidationError
 
 from backend.day_ahead import policies
 from backend.day_ahead.audit import audit_report
@@ -47,6 +48,51 @@ def test_cli_reports_scope_and_distinguishes_mandatory_rejection(tmp_path):
     assert result.returncode == 1 and "没有可确认的共用方案" in result.stderr
     rejected["rounds"][0]["review"]["common"]["required_kwh"] = 0
     assert "rounds[0].review.common.required_kwh" in cli(tmp_path, rejected).stderr
+
+
+@pytest.mark.parametrize("issued,day,error", [
+    ("2026-12-31T15:59:59Z", "2027-01-01", None),
+    ("2026-12-31T16:00:00Z", "2027-01-02", None),
+    ("2028-02-28T23:59:59+08:00", "2028-02-29", None),
+    ("2026-12-31T16:00:00Z", "2027-01-01", "target_day"),
+    ("2026-12-31T23:59:59+08:00", "2027-01-02", "target_day"),
+    ("2026-12-31T16:00:00", "2027-01-01", "issued_at"),
+    ("2026-02-30T12:00:00+08:00", "2026-03-01", "issued_at"),
+    ("9999-12-31T23:59:59+08:00", "9999-12-31", "issued_at"),
+])
+def test_forecast_target_day_uses_beijing_calendar(issued, day, error):
+    raw = coordinate(example(), 1).model_dump(mode="json")
+    raw["forecast"].update(issued_at=issued, target_day=day)
+    report = Report.model_validate(raw)
+    if error:
+        with pytest.raises(Violation, match=rf"forecast\.{error}"):
+            audit_report(report)
+    else:
+        assert audit_report(report).passed
+
+
+@pytest.mark.parametrize("index", range(10))
+def test_every_proposal_value_is_checked(index):
+    raw = coordinate(example(), 1).model_dump(mode="json")
+    raw["proposals"][index]["opinion"]["value"] += 1
+    with pytest.raises(Violation, match=rf"proposals\[{index}\]\.opinion\.value"):
+        audit_report(Report.model_validate(raw))
+
+
+@pytest.mark.parametrize("value", [True, "1"])
+def test_proposal_value_requires_a_json_number(value):
+    raw = coordinate(example(), 1).model_dump(mode="json")
+    raw["proposals"][2]["opinion"]["value"] = value
+    with pytest.raises(ValidationError, match=r"proposals\.2\.opinion\.value"):
+        Report.model_validate(raw)
+
+
+@pytest.mark.parametrize("field,value", [("action", "复查低出力假设"), ("evidence", "偏低峰值 kW")])
+def test_opinion_value_is_bound_to_the_role_action_and_evidence(field, value):
+    raw = coordinate(example(), 1).model_dump(mode="json")
+    raw["proposals"][0]["opinion"][field] = value
+    with pytest.raises(Violation, match=rf"proposals\[0\]\.opinion\.{field}"):
+        audit_report(Report.model_validate(raw))
 
 
 @pytest.mark.parametrize("low,limit", [(14, 3.24), (16, 5.265)])

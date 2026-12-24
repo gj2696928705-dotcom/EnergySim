@@ -8,10 +8,8 @@ from dataclasses import dataclass, field
 from time import monotonic
 from urllib.parse import urlsplit
 
+from .evidence import Options
 from .models import Offer, Opinion
-
-# Each proposed action must cite the corresponding aggregate. No model text is stored.
-Options = dict[str, tuple[str, float]]
 
 
 @dataclass(frozen=True)
