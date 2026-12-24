@@ -2,6 +2,7 @@
 import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
+from math import copysign
 from threading import Barrier, Event
 from uuid import UUID, uuid4
 
@@ -171,6 +172,34 @@ def test_stream_and_selected_candidate_lock():
     report["selected"] = other["selected"]
     with pytest.raises(Violation, match="人工决定"):
         audit_report(Report.model_validate(report))
+
+
+@pytest.mark.parametrize("endpoint", ["run", "stream"])
+def test_signed_zero_request_has_one_digest_and_canonical_output(endpoint):
+    digests = []
+    for zero in (0.0, -0.0):
+        key = post("sessions").json()
+        data = example().model_dump(mode="json")
+        data["site"]["pv_kw"][0] = zero
+        response = post(endpoint, **key, inputs=data)
+        assert response.status_code == 200
+        submitted = json.loads(response.request.content)["inputs"]["site"]["pv_kw"][0]
+        assert copysign(1, submitted) == copysign(1, zero)
+        report = (response.json() if endpoint == "run" else
+                  json.loads(response.text.split("event: report\ndata: ")[1]))
+        assert copysign(1, report["inputs"]["site"]["pv_kw"][0]) == 1
+        assert all(copysign(1, sample["scenario"]["pv_kw"][0]) == 1
+                   for sample in report["forecast"]["samples"].values())
+        digests.append(report["digest"])
+
+        key.update(revision=report["revision"])
+        assert select(key, report)["selected"]["number"] == 1
+        choice = select(key, report, 1, 1)
+        assert post("decide", **choice).status_code == 200
+        confirmed = api.sessions[UUID(key["session"])].latest
+        assert confirmed.summary.selected_kw == confirmed.summary.confirmed_kw == 3
+        assert audit_report(confirmed).passed
+    assert digests[0] == digests[1]
 
 
 def test_stream_422_revokes_active_and_inflight(monkeypatch):

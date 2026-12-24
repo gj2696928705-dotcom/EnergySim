@@ -118,7 +118,9 @@ def check_trace(report: Report) -> None:
 
 
 def audit_report(report: Report) -> Audit:
-    if report.digest != report.inputs.digest() or any(
+    # One hash rule must explain the entire report, even when only a candidate contains signed zeros.
+    digest_modes = [legacy for legacy in (False, True) if report.digest == report.inputs.digest(legacy=legacy)]
+    if not digest_modes or any(
         (p.revision, p.digest, p.plan_id) != (report.revision, report.digest, report.plan_id)
         for p in report.proposals
     ):
@@ -149,7 +151,10 @@ def audit_report(report: Report) -> Audit:
             if row.review.veto or not row.review.complete or not row.review.common.feasible:
                 raise Violation("候选未通过风控")
             dispatch = next(p for p in report.proposals if p.version == version and p.role == "调度")
-            if candidate(row, dispatch, report.inputs.model_requested) != report.candidates[version-2]:
+            digest_modes = [legacy for legacy in digest_modes
+                            if candidate(row, dispatch, report.inputs.model_requested, legacy=legacy)
+                            == report.candidates[version-2]]
+            if not digest_modes:
                 raise Violation(f"第 {version} 轮候选身份、摘要或采用参数不一致")
     selected, decision = report.selected, report.decision
     if decision and ((decision.revision, decision.plan_id, decision.digest, decision.selected)

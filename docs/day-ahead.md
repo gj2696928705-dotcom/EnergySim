@@ -41,6 +41,7 @@ npm.cmd --prefix web run build
 - `forecast.target_day` 是签发时刻 `forecast.issued_at` 换算为北京时间后的下一自然日。改动目标日或移除签发时间的时区会导致复核失败。
 - 每条 `proposals[].opinion` 的行动、证据名和数值都要与该角色和轮次对应。例如，默认首轮调度的已生成计划数为 1，最终总管的最大建议为 4 kW。单独改动任何一条提案的 `value`，复核会指出具体的提案及证据字段。
 - `digest` 是业务输入摘要，含原邀约，不含独立的运行开关 `inputs.model_requested`。同输入切换模型不改变它。每次运行另有 `revision` 和唯一 `plan_id`。
+- 新报告将数值 `-0.0` 与 `0.0` 统一为零，再计算输入和候选摘要。浏览器下载可把 `0.0` 写成 `0`，离线复核结果相同，非零值按原精度校验。旧报告使用保留原始零符号的文件时仍可复核，且整份报告必须匹配同一种摘要规则。若旧版浏览器下载已消除参与摘要的负零符号，请使用当次原始报告，或重新计算并导出。
 - `recommended_kw` 和 `reason` 保留计算时的系统建议和依据。`summary.initial_recommended_kw` 为初始建议，`summary.selected_kw` 为所选功率，`summary.decision_status` 记录无可选方案、待选择、待确认、确认、退回或拒绝。只有确认才会填写 `summary.confirmed_kw`，其他状态为 null。例如选定并确认 3 kW 后，初始建议仍为 4，所选和最终确认均为 3。
 - `candidates[]` 提供独立标识、摘要、来源、降级原因、减量步数及采用功率。通过 `version` 查 `rounds[version-1].plans` 与 `audit.metrics`。默认第三轮取 `proposals[7].opinion.offer`，以最大档减去步数乘步长，复算备选。两档复用同一个 `grid.invitation`。
 - `selected` 含候选标识、摘要和递增的改选序号。`decision` 保存决定、时间、运行标识与相同的选案引用。把已确认 3 kW 文件的 `summary.confirmed_kw` 改为 4，或把 `decision.selected` 换成另一档，复核应报错。旧版不含候选和汇总的导出请用原版本复核。

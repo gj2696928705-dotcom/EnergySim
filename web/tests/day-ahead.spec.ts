@@ -274,6 +274,42 @@ test('人工改选同步切换曲线、明细和下载，确认后锁定选案',
   await expect(page.locator('.da-readout')).toContainText('净削减 3 kW')
 })
 
+test('正负零原始请求摘要相同，确认后可下载规范的零',async({page})=>{
+  const digests:string[]=[]
+  for(const zero of ['0.0','-0.0']){
+    await page.route('**/day-ahead/stream',async route=>{
+      const request=route.request().postDataJSON()
+      expect(request.inputs.site.pv_kw[0]).toBe(0)
+      expect(request.inputs.model_requested).toBe(false)
+      request.inputs.site.pv_kw[0]='test-zero-token'
+      // Send the numeric token verbatim. JSON.stringify(-0) would send 0.
+      const response=await route.fetch({postData:JSON.stringify(request).replace('"test-zero-token"',zero)})
+      const body=await response.text()
+      const serverReport=JSON.parse(body.split('event: report\ndata: ')[1])
+      expect(Object.is(serverReport.inputs.site.pv_kw[0],-0)).toBe(false)
+      digests.push(serverReport.digest)
+      await route.fulfill({response,body})
+    },{times:1})
+    await solve(page)
+    await choose(page)
+    await expect(confirm(page)).toHaveText('确认所选 4 kW')
+    await choose(page,1)
+    await expect(confirm(page)).toHaveText('确认所选 3 kW')
+    await confirm(page).click()
+    await expect(page.locator('.da-actions')).toContainText('已记录确认 3 kW')
+    const pending=page.waitForEvent('download')
+    await page.getByText('导出复核 JSON').click()
+    const report=JSON.parse(await readFile(await (await pending).path(),'utf8'))
+    expect(report.digest).toBe(digests.at(-1))
+    expect(report.inputs.site.pv_kw[0]).toBe(0)
+    expect(report.summary).toEqual({initial_recommended_kw:4,selected_kw:3,decision_status:'确认',confirmed_kw:3})
+    expect(report.selected).toEqual(report.decision.selected)
+    expect(report.selected.candidate_digest).toBe(report.candidates[1].candidate_digest)
+  }
+  expect(digests).toHaveLength(2)
+  expect(digests[0]).toBe(digests[1])
+})
+
 test('在途事件不发布旧决定，断流后只在手动重算时恢复',async({page})=>{
   await choose(page)
   await expect(confirm(page)).toBeEnabled()

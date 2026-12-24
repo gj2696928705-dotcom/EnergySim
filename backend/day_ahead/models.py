@@ -14,6 +14,22 @@ CASES = ("正常", "仅增单", "仅低光伏", "低光伏且增单")
 Amount = Annotated[float, Field(strict=True, ge=0.001, le=1_000_000)]
 
 
+def canonical_zeros(value):
+    """Normalize signed float zeros in a JSON tree, as the browser does on download."""
+    if isinstance(value, dict):
+        return {key: canonical_zeros(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [canonical_zeros(item) for item in value]
+    return 0.0 if isinstance(value, float) and value == 0.0 else value
+
+
+def snapshot_digest(payload, *, legacy: bool) -> str:
+    # Older reports hashed the float signs exactly as received.
+    raw = json.dumps(payload if legacy else canonical_zeros(payload),
+                     sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
 class Window(Frozen):
     start: int = Field(ge=0, lt=N, strict=True)
     end: int = Field(gt=0, le=N, strict=True)
@@ -88,11 +104,10 @@ class Inputs(Frozen):
             data["pv_kw"] = self.low_pv_kw
         return Scenario.model_validate(data)
 
-    def digest(self) -> str:
+    def digest(self, *, legacy: bool = False) -> str:
         # Run settings are recorded separately and never change the business input.
-        raw = json.dumps(self.model_dump(mode="json", exclude={"model_requested"}),
-                         sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(raw.encode()).hexdigest()
+        payload = self.model_dump(mode="json", exclude={"model_requested"})
+        return snapshot_digest(payload, legacy=legacy)
 
 
 def example() -> Inputs:
@@ -210,17 +225,16 @@ class Candidate(CandidateRef):
     fallback: str
 
 
-def candidate(row: Round, dispatch: Proposal, model_requested: bool) -> Candidate:
+def candidate(row: Round, dispatch: Proposal, model_requested: bool, *, legacy: bool = False) -> Candidate:
     """Bind the business inputs, execution, proposal and all curves to one reference."""
     payload = [dispatch.model_dump(mode="json"), row.model_dump(mode="json"), model_requested]
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     opinion = dispatch.opinion
     offer = opinion.offer
     common = row.review.common
     return Candidate(candidate_id=f"C{row.version}-{dispatch.plan_id}",
-                     candidate_digest=hashlib.sha256(raw.encode()).hexdigest(),
+                     candidate_digest=snapshot_digest(payload, legacy=legacy),
                      version=row.version, kw=row.kw,
-                     margin_kwh=round(common.available_kwh - common.required_kwh, 10),
+                     margin_kwh=canonical_zeros(round(common.available_kwh - common.required_kwh, 10)),
                      reduce_steps=offer.reduce_steps if offer else 0,
                      source=opinion.source if offer else "本地规则",
                      reason=offer.reason if offer else "最大响应量",

@@ -2,6 +2,8 @@
 import json
 import subprocess
 import sys
+from copy import deepcopy
+from hashlib import sha256
 
 import pytest
 from pydantic import ValidationError
@@ -9,7 +11,7 @@ from pydantic import ValidationError
 from backend.day_ahead import policies
 from backend.day_ahead.audit import audit_report
 from backend.day_ahead.manager import coordinate
-from backend.day_ahead.models import CASES, Inputs, Report, example
+from backend.day_ahead.models import CASES, Inputs, Report, candidate, example
 from backend.validation import Violation
 
 
@@ -48,6 +50,58 @@ def test_cli_reports_scope_and_distinguishes_mandatory_rejection(tmp_path):
     assert result.returncode == 1 and "没有可确认的共用方案" in result.stderr
     rejected["rounds"][0]["review"]["common"]["required_kwh"] = 0
     assert "rounds[0].review.common.required_kwh" in cli(tmp_path, rejected).stderr
+
+
+def original_digest(payload):
+    return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+@pytest.mark.parametrize("input_signed", [False, True])
+def test_legacy_signed_zero_requires_preserved_inputs_and_candidate_bytes(tmp_path, input_signed):
+    raw = coordinate(example(), 1).model_dump(mode="json")
+    if input_signed:
+        raw["inputs"]["site"]["pv_kw"][0] = -0.0
+        for name in CASES[:2]:
+            raw["forecast"]["samples"][name]["scenario"]["pv_kw"][0] = -0.0
+    raw["digest"] = original_digest({key: value for key, value in raw["inputs"].items()
+                                     if key != "model_requested"})
+    for proposal in raw["proposals"]:
+        proposal["digest"] = raw["digest"]
+    for row, dispatch, item in zip(raw["rounds"][1:], (raw["proposals"][5], raw["proposals"][7]), raw["candidates"]):
+        row["plans"][CASES[0]]["charge_kw"][0] = -0.0
+        item["candidate_digest"] = original_digest([dispatch, row, raw["inputs"]["model_requested"]])
+    valid = cli(tmp_path, raw)
+    assert valid.returncode == 0, valid.stderr
+
+    mixed = deepcopy(raw)
+    report = Report.model_validate(mixed)
+    mixed["candidates"][1]["candidate_digest"] = candidate(report.rounds[2], report.proposals[7], False).candidate_digest
+    with pytest.raises(Violation, match="候选身份、摘要"):
+        audit_report(Report.model_validate(mixed))
+
+    lossy = deepcopy(raw)
+    if input_signed:
+        lossy["inputs"]["site"]["pv_kw"][0] = 0
+    for row in lossy["rounds"][1:]:
+        row["plans"][CASES[0]]["charge_kw"][0] = 0
+    invalid = cli(tmp_path, lossy)
+    expected = "输入摘要" if input_signed else "候选身份、摘要"
+    assert invalid.returncode == 1 and expected in invalid.stderr
+
+
+def test_signed_zero_normalization_does_not_erase_nonzero_changes():
+    raw = example().model_dump(mode="json")
+    raw["site"]["pv_kw"][0] = 5e-324
+    original = coordinate(Inputs.model_validate(raw), 1)
+    assert original.inputs.site.pv_kw[0] == 5e-324 and audit_report(original).passed
+    altered = original.model_dump(mode="json")
+    altered["inputs"]["site"]["pv_kw"][0] = 0.0
+    with pytest.raises(Violation, match="输入摘要"):
+        audit_report(Report.model_validate(altered))
+    altered = original.model_dump(mode="json")
+    altered["rounds"][1]["plans"][CASES[0]]["charge_kw"][0] = 5e-324
+    with pytest.raises(Violation, match="候选身份、摘要"):
+        audit_report(Report.model_validate(altered))
 
 
 @pytest.mark.parametrize("issued,day,error", [

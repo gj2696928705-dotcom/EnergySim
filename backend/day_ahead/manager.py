@@ -11,7 +11,7 @@ from .audit import check_plans
 from .evidence import (
     Options, dispatch_options, final_options, forecast_options, grid_options, replan_options, risk_options,
 )
-from .models import CASES, Audit, DecisionSummary, Inputs, Proposal, Report, Round, candidate
+from .models import CASES, Audit, DecisionSummary, Inputs, Proposal, Report, Round, candidate, canonical_zeros
 
 
 def coordinate(inputs: Inputs, revision: int) -> Report:
@@ -19,6 +19,7 @@ def coordinate(inputs: Inputs, revision: int) -> Report:
 
 
 def negotiate(inputs: Inputs, revision: int) -> Iterator[Proposal | Report]:
+    inputs = Inputs.model_validate(canonical_zeros(inputs.model_dump(mode="json")))
     digest, plan_id = inputs.digest(), uuid4().hex
     messages: list[Proposal] = []
     rounds: list[Round] = []
@@ -31,6 +32,8 @@ def negotiate(inputs: Inputs, revision: int) -> Iterator[Proposal | Report]:
         if opinion is None:
             upstream = [messages[i-1].opinion.action for i in parents]
             opinion = advisor.propose(role, version, options, upstream)
+        if opinion.value == 0.0:
+            opinion = opinion.model_copy(update={"value": 0.0})
         messages.append(Proposal(sequence=sequence, parents=parents, revision=revision,
                                  digest=digest, plan_id=plan_id, version=version, role=role,
                                  basis=basis, result=result, output_ref=ref, previous_veto=previous,
@@ -143,7 +146,8 @@ def negotiate(inputs: Inputs, revision: int) -> Iterator[Proposal | Report]:
                   "candidates", final_options(event.request_kw, suggested, len(rounds[-1].audit.metrics)), len(rounds))
     summary = DecisionSummary(initial_recommended_kw=suggested, selected_kw=None, confirmed_kw=None,
                               decision_status="待选择" if candidates else "无可选方案")
-    yield Report(summary=summary, revision=revision, digest=digest, plan_id=plan_id, inputs=inputs,
-                 forecast=prediction, grid=terms, rounds=rounds, proposals=messages,
-                 candidates=candidates, recommended_kw=suggested, reason=reason,
-                 residual_risk="仅覆盖给定样本。未验证真实预测精度、当地结算、调频跟踪或实站控制。")
+    report = Report(summary=summary, revision=revision, digest=digest, plan_id=plan_id, inputs=inputs,
+                    forecast=prediction, grid=terms, rounds=rounds, proposals=messages,
+                    candidates=candidates, recommended_kw=suggested, reason=reason,
+                    residual_risk="仅覆盖给定样本。未验证真实预测精度、当地结算、调频跟踪或实站控制。")
+    yield Report.model_validate(canonical_zeros(report.model_dump(mode="json")))
