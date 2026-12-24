@@ -27,7 +27,10 @@ def simulate(data):
 def test_four_cases_and_one_shared_replay(data):
     report = simulate(data)
     assert report.recommended_kw == 4
-    normal, shared = report.rounds
+    normal, shared, alternate = report.rounds
+    assert [(c.kw, c.margin_kwh) for c in report.candidates] == [(4, .1), (3, 2.1)]
+    assert alternate.audit.passed and not alternate.review.veto
+    assert alternate.plans["正常"].grid_kw[72:80] == pytest.approx([7]*8)
     p = normal.plans["正常"]
     assert normal.kw == 8 and normal.audit.passed and normal.review.veto
     assert p.charge_kw[44:48] == pytest.approx([20] * 4)
@@ -64,7 +67,7 @@ def test_rules(data, request_kw, reduce, expected):
     report = simulate(data)
     assert report.recommended_kw == expected
     assert report.rounds[0].review.cases[CASES[-1]].feasible == (request_kw <= 4)
-    assert len(report.rounds) == (1 if expected is None else 2)
+    assert len(report.rounds) == (1 if expected is None else 3 if request_kw > expected else 2)
 
 
 @pytest.mark.parametrize("low,cap,expected", [(16, 5.265, 5), (14, 3.24, 3), (10, 0, None)])
@@ -94,7 +97,7 @@ def test_simultaneous_upward_reserves(data, power, end, kw, expected):
         for service in ("调峰", "调频")]
     report = simulate(data)
     assert report.recommended_kw == expected
-    assert report.rounds[-1].plans["正常"].discharge_kw[72] == pytest.approx(expected + 2*kw)
+    assert report.rounds[1].plans["正常"].discharge_kw[72] == pytest.approx(expected + 2*kw)
     assert audit_report(report).passed
     data["invitation"]["reservations"][0]["kwh"] = 0
     with pytest.raises(ValidationError, match="预留"):
@@ -114,7 +117,7 @@ def test_port_occupied_to_departure_and_unique_ids(data):
 
 def test_move_energy_and_isolate_corruption(data):
     report = simulate(data)
-    plans = report.rounds[-1].plans
+    plans = report.rounds[1].plans
     p = plans["正常"].model_dump(mode="json")
     p["discharge_kw"][72:74] = [3, 5]
     p["grid_kw"][72:74] = [7, 5]
@@ -133,7 +136,7 @@ def test_move_energy_and_isolate_corruption(data):
 
 def test_reject_individually_valid_different_schedule(data):
     report = simulate(data)
-    plans = report.rounds[-1].plans
+    plans = report.rounds[1].plans
     different = policies.dispatch({"正常": report.forecast.samples["正常"]}, report.grid, 4)
     verify(report.inputs.site, different["正常"], "B")
     result = check_plans(report.inputs, {**plans, **different}, 4, common=True)
@@ -177,7 +180,15 @@ def test_session_http(data):
                 assert response.status_code == 200
                 report = response.json()
                 key.update(revision=report["revision"])
-                return {**key, "action": "确认", "digest": report["digest"], "plan_id": report["plan_id"]}
+                ref = {**key, "digest": report["digest"], "plan_id": report["plan_id"]}
+                if report["candidates"]:
+                    c = report["candidates"][0]
+                    picked = await client.post("select", json={**ref, "previous_number": 0,
+                                               "candidate_id": c["candidate_id"],
+                                               "candidate_digest": c["candidate_digest"]})
+                    assert picked.status_code == 200
+                    ref["selected"] = picked.json()
+                return {**ref, "action": "确认"}
 
             old = await run()
             key = (await client.post("revise", json=key)).json()
@@ -203,8 +214,10 @@ def test_session_http(data):
 def test_decision_atomic_and_rechecks_server_plan():
     key = api.create()
     r = api.run(api.RunRequest(**key.model_dump(), inputs=example()))
-    choice = api.Choice(session=key.session, revision=r.revision, action="确认",
-                        digest=r.digest, plan_id=r.plan_id)
+    ref = dict(session=key.session, revision=r.revision, digest=r.digest, plan_id=r.plan_id)
+    selected = api.select(api.Pick(**ref, previous_number=0, candidate_id=r.candidates[1].candidate_id,
+                                  candidate_digest=r.candidates[1].candidate_digest))
+    choice = api.Choice(**ref, action="确认", selected=selected)
     plans = r.rounds[-1].plans
     saved = plans.pop("仅低光伏")
     with pytest.raises(HTTPException):
